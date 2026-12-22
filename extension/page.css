@@ -1,0 +1,11 @@
+/* Moves web pages aside so the icon strip covers nothing. page.js sets the attributes. */
+html[data-sidebar-apps] { margin-right: var(--sidebar-apps-width, 48px) !important; width: auto !important; }
+html[data-sidebar-apps] [data-sidebar-apps-shift] { margin-right: var(--sidebar-apps-width, 48px) !important; }
+html[data-sidebar-apps] [data-sidebar-apps-shift="full"] { max-width: calc(100% - var(--sidebar-apps-width, 48px)) !important; }
+sidebar-apps-strip { all: initial; position: fixed !important; inset: 0 0 0 auto !important; width: 48px !important; z-index: 2147483647 !important; }
+sidebar-apps-strip[hidden] { display: none !important; }
+
+@media print {
+  html[data-sidebar-apps], html[data-sidebar-apps] [data-sidebar-apps-shift] { margin-right: 0 !important; max-width: none !important; }
+  sidebar-apps-strip { display: none !important; }
+}

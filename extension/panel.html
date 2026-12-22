@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Sidebar Apps</title>
+    <link rel="stylesheet" href="panel.css" />
+    <script src="strip.js"></script>
+    <script type="module" src="panel.js"></script>
+  </head>
+  <body>
+    <main>
+      <header id="bar" hidden>
+        <button id="back" title="Back" aria-label="Back">
+          <svg viewBox="0 0 20 20"><path d="M9 4 3 10l6 6M3.5 10H17" /></svg>
+        </button>
+        <div id="title"><strong id="name"></strong><span id="domain"></span></div>
+        <button id="home" title="Start page of this app" aria-label="Start page of this app">
+          <svg viewBox="0 0 20 20"><path d="m3 9 7-6 7 6v8h-5v-5H8v5H3z" /></svg>
+        </button>
+        <button id="reload" title="Reload" aria-label="Reload">
+          <svg viewBox="0 0 20 20"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 3v4h-4" /></svg>
+        </button>
+        <button id="popout" title="Open in new tab" aria-label="Open in new tab">
+          <svg viewBox="0 0 20 20"><path d="M8 4H4v12h12v-4M11 3h6v6M17 3l-8 8" /></svg>
+        </button>
+      </header>
+      <div id="frames"></div>
+      <section id="notice" hidden>
+        <h1></h1>
+        <p></p>
+        <div class="actions"><button class="primary"></button><button class="secondary"></button></div>
+      </section>
+    </main>
+    <div id="strip"></div>
+
+    <dialog id="addDialog" aria-labelledby="addTitle">
+      <form>
+        <h1 id="addTitle">Add a site</h1>
+        <label>Address<input id="addUrl" type="text" inputmode="url" placeholder="https://example.com" required /></label>
+        <button type="button" id="useTab" class="link">Use the current tab</button>
+        <label>Name<input id="addName" type="text" placeholder="Optional" /></label>
+        <label class="check"><input id="addMobile" type="checkbox" /> Mobile view</label>
+        <p id="addError" role="alert"></p>
+        <div class="actions">
+          <button type="submit" class="primary">Add</button>
+          <button type="button" id="addCancel" class="secondary">Cancel</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

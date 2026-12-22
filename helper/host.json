@@ -1,0 +1,7 @@
+{
+  "name": "sidebar_apps.width",
+  "description": "Brings back the width of the Sidebar Apps panel",
+  "path": "SidebarWidth.exe",
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://bojgnoocffamboeoabogcmafljodbcml/"]
+}
