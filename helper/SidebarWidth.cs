@@ -9,8 +9,16 @@
 // types in Edge. It quits together with Edge, reads no web pages, stores nothing
 // and uses no network.
 //
-// Messages from the extension, answered in order with { "ok": true or false, "note": "..." }:
-//   { "width": current width, "height": current height, "target": wanted width }, all in screen pixels
+// Since the end of 2026, Edge is moving to a new sidebar, the one from Chromium. It
+// keeps its width by itself, so there this program sets the width only once.
+//
+// Messages from the extension, answered in order with
+// { "ok": true or false, "note": "...", "slid": true or false, "seen": time, "keeps": true or false }:
+//   { "width": current width, "height": current height, "target": wanted width }, all in screen pixels;
+//       with "still": 1 if Edge doesn't slide the sidebar in. "slid" in the answer says whether it did,
+//       and "seen" when this program first saw the sidebar (0 = never), in milliseconds since 1970.
+//       With "look": 1 it changes nothing and only finds that out.
+//       "keeps" says that this is the new sidebar, which keeps the width it has now.
 //   { "stop": true } before the extension closes the sidebar
 
 using System;
@@ -24,11 +32,20 @@ using Accessibility;
 
 static class SidebarWidth
 {
-    const int RoleSeparator = 21, TakeFocus = 1, Focused = 4;
+    const int RoleSeparator = 21, RoleSlider = 51, TakeFocus = 1, Focused = 4;
     const uint KeyDown = 0x100, KeyUp = 0x101, FocusEvent = 0x8005;
 
     /// <summary>Set when the extension is about to close the sidebar.</summary>
     static volatile bool stopAsked;
+
+    /// <summary>Whether the sidebar slid in this time, and whether the extension expects it not to.</summary>
+    static bool slid, expectStill;
+
+    /// <summary>Whether this is the new sidebar, and it now has the width it should keep.</summary>
+    static bool keeps;
+
+    /// <summary>When the sidebar was first seen this time, in milliseconds since 1970.</summary>
+    static long seen;
 
     static bool IsStop(string message)
     {
@@ -68,27 +85,34 @@ static class SidebarWidth
                 if (message == null) return;
                 if (IsStop(message)) { stopAsked = false; Answer(output, true, "stopped"); continue; }
                 string problem;
-                try { problem = Resize(edge, Number(message, "width"), Number(message, "height"), Number(message, "target")); }
+                slid = false;
+                seen = 0;
+                keeps = false;
+                expectStill = Number(message, "still") == 1;
+                try { problem = Resize(edge, Number(message, "width"), Number(message, "height"), Number(message, "target"), Number(message, "look") == 1); }
                 catch (Exception error) { problem = error.GetType().Name; } // such as a window closing meanwhile
                 Answer(output, problem == null, problem ?? "done");
             }
         }
     }
 
-    /// <summary>Returns null if it worked, otherwise what was missing.</summary>
-    static string Resize(uint edge, int width, int height, int target)
+    /// <summary>
+    /// Returns null if it worked, otherwise what was missing. With onlyLook, it just
+    /// waits until the sidebar is in place, to see whether it slides.
+    /// </summary>
+    static string Resize(uint edge, int width, int height, int target, bool onlyLook)
     {
         if (width < 100 || height < 100 || target < 100 || target > 10000) return "unusable numbers";
 
         // The sidebar may still be sliding in, so try for a moment.
         Panel panel = null;
         IAccessible root = null, handle = null;
-        for (var clock = Stopwatch.StartNew(); handle == null; Thread.Sleep(15))
+        for (var clock = Stopwatch.StartNew(); handle == null && !(onlyLook && panel != null); Thread.Sleep(15))
         {
             if (stopAsked) return "stopped";
             if (clock.ElapsedMilliseconds > 1500) return panel == null ? "sidebar not found" : "resize handle not found";
             panel = FindPanel(edge, width, height);
-            if (panel != null) handle = KnownHandle(panel, out root) ?? FindHandle(panel, out root);
+            if (panel != null && !onlyLook) handle = KnownHandle(panel, out root) ?? FindHandle(panel, out root);
         }
 
         object focused = null;
@@ -111,11 +135,18 @@ static class SidebarWidth
         if (!handles.TryGetValue(panel.Window, out known)) return null;
         try
         {
-            if (Convert.ToInt32(known[1].get_accRole(0)) == RoleSeparator) { root = known[0]; return known[1]; }
+            if (IsHandle(known[1])) { root = known[0]; return known[1]; }
         }
         catch (Exception) { } // gone with its window
         handles.Remove(panel.Window);
         return null;
+    }
+
+    /// <summary>The resize handle is a separator in the old sidebar and a slider in the new one.</summary>
+    static bool IsHandle(IAccessible part)
+    {
+        int role = Convert.ToInt32(part.get_accRole(0));
+        return role == RoleSeparator || role == RoleSlider;
     }
 
     static object FocusOf(IAccessible root)
@@ -149,10 +180,17 @@ static class SidebarWidth
             {
                 Rect place = area.Value;
                 if (Math.Abs(place.Right - place.Left - width) > 2 || Math.Abs(place.Bottom - place.Top - height) > 2) continue;
+                bool sliding = place.Right > RightEdge(window);
                 int gapStart = int.MinValue;
                 foreach (var other in areas)
                     if (other.Key != area.Key && other.Value.Right <= place.Left) gapStart = Math.Max(gapStart, other.Value.Right);
-                if (gapStart == int.MinValue) continue; // nothing to its left, so this is not the sidebar
+                if (gapStart != int.MinValue || sliding)
+                {
+                    if (seen == 0) seen = (DateTime.UtcNow.Ticks - 621355968000000000) / 10000;
+                    if (sliding) slid = true;
+                }
+                // Nothing to its left: this is not the sidebar, or it is the new one, still sliding over the page.
+                if (gapStart == int.MinValue) continue;
                 found = new Panel { Window = window, Area = area.Key, Place = place, GapStart = gapStart };
                 return false;
             }
@@ -182,7 +220,7 @@ static class SidebarWidth
                 if (next == null || next == part) break;
                 part = next;
             }
-            if (part != root && Convert.ToInt32(part.get_accRole(0)) == RoleSeparator)
+            if (part != root && IsHandle(part))
             {
                 handles[panel.Window] = new[] { root, part };
                 return part;
@@ -201,15 +239,21 @@ static class SidebarWidth
     /// there. Only when that doesn't give the wanted width, the first time in a window
     /// or after the user dragged, does it step there one pixel per press.
     ///
+    /// In Edge's new sidebar, every press is a finished resize by 50 pixels, so there it
+    /// presses once, waits for that step, and ends up at most 25 pixels off. Edge keeps
+    /// that width. (It ignores mouse messages from other programs, so dragging won't do.)
+    ///
     /// Only a few presses are on their way at a time, and it stops at once when the
     /// user clicks or types in Edge: Windows hands Edge the presses already sent
     /// before that click, so they still reach the handle and not a web page.
     /// </summary>
     static string Press(Panel panel, IAccessible root, IAccessible handle, int target, ref object focused)
     {
-        const int onTheirWay = 24, Left = 0x25, Right = 0x27;
+        const int Left = 0x25, Right = 0x27;
         const int Settling = 0, Jumping = 1, Stepping = 2, Arming = 3;
-        double step = GetDpiForWindow(panel.Window) / 96.0; // one press moves the handle by one 96-dpi pixel
+        bool isNew = handle != null && Convert.ToInt32(handle.get_accRole(0)) == RoleSlider;
+        int onTheirWay = isNew ? 1 : 24;
+        double step = (isNew ? 50 : 1) * GetDpiForWindow(panel.Window) / 96.0; // how far one press moves the handle
         int phase = Settling, start = 0, total = 0, sign = 0, sent = 0, last = -1, lastLeft = int.MinValue, taken = 0, jumps = 0;
         int down = 0; // the arrow key pressed last and not released yet
         bool paused = false, focusMoved = false, haveFocus = false, jumped = false, armed = false;
@@ -224,11 +268,7 @@ static class SidebarWidth
         var draining = new Stopwatch();
         var moving = Stopwatch.StartNew(); // since the sidebar last moved sideways
         var inPhase = Stopwatch.StartNew();
-        Rect inside;
-        var corner = new Point();
-        GetClientRect(panel.Window, out inside);
-        ClientToScreen(panel.Window, ref corner);
-        int windowRight = corner.X + inside.Right + 1;
+        int windowRight = RightEdge(panel.Window);
         Action<int> press = key => { PostMessage(panel.Window, KeyDown, (IntPtr)key, KeyData(key)); down = key; };
         Action release = () => { if (down != 0) PostMessage(panel.Window, KeyUp, (IntPtr)down, (IntPtr)((long)KeyData(down) | unchecked((int)0xC0000000))); down = 0; };
         Action arm = () => { release(); press(Left); press(Right); phase = Arming; inPhase.Restart(); };
@@ -244,7 +284,12 @@ static class SidebarWidth
                 if (!IsWindowVisible(panel.Area) || !GetWindowRect(panel.Area, out place)) return "sidebar closed";
                 int width = place.Right - place.Left;
                 if (width != last) { last = width; still.Restart(); }
-                if (place.Left != lastLeft) { lastLeft = place.Left; moving.Restart(); }
+                if (place.Left != lastLeft)
+                {
+                    if (phase == Settling && lastLeft != int.MinValue) slid = true;
+                    lastLeft = place.Left;
+                    moving.Restart();
+                }
                 if (UserActed(heldBefore, process)) return "stopped because you clicked or typed";
                 if (stopAsked)
                 {
@@ -258,10 +303,12 @@ static class SidebarWidth
                 {
                     // While Edge slides the sidebar in from the right, its animation overrides
                     // any new width. It is done once the sidebar ends at the window's edge.
+                    // With Edge's animations turned off, it is there from the start.
                     still.Restart();
-                    bool inPlace = place.Right <= windowRight && moving.ElapsedMilliseconds >= 40;
+                    bool inPlace = place.Right <= windowRight && moving.ElapsedMilliseconds >= (expectStill && !slid ? 0 : 40);
                     if (!inPlace && inPhase.ElapsedMilliseconds < 1500) continue;
-                    phase = Jumping; inPhase.Restart();
+                    if (handle == null) return null; // it was only about seeing it slide
+                    phase = isNew ? Stepping : Jumping; inPhase.Restart();
                 }
 
                 // Edge focuses the sidebar when it opens, and so can a site that has just loaded.
@@ -306,18 +353,18 @@ static class SidebarWidth
                     if (paused && ++jumps > 6) return "Edge kept changing the width";
                     paused = false;
                     int steps = (int)Math.Round((target - width) / step);
-                    if (steps == 0) { arm(); continue; }
+                    if (steps == 0) { if (isNew) { keeps = true; return null; } arm(); continue; }
                     if (sign != 0 && Math.Sign(steps) != sign) release();
                     sign = Math.Sign(steps); total = Math.Abs(steps); start = width; sent = 0;
                 }
 
                 int done = (int)Math.Round((width - start) * sign / step);
                 if (done > sent + 1 || done < -1) { paused = true; continue; }
-                if (done >= total) { arm(); still.Restart(); continue; }
+                if (done >= total) { if (isNew) { keeps = true; return null; } arm(); still.Restart(); continue; }
                 if (sent > done && still.ElapsedMilliseconds > 250) { sent = done; still.Restart(); } // lost on the way
                 for (; sent < Math.Min(total, done + onTheirWay); sent++) press(sign > 0 ? Left : Right); // left widens, right narrows
             }
-            if (phase == Stepping) { arm(); Thread.Sleep(100); armed = true; } // as wide as Edge allows: next time jump there at once
+            if (phase == Stepping && !isNew) { arm(); Thread.Sleep(100); armed = true; } // as wide as Edge allows: next time jump there at once
             return "no room for more";
         }
         finally
@@ -327,6 +374,16 @@ static class SidebarWidth
             GC.KeepAlive(onFocus);
             if (!armed) release(); // left open, it would make a later drag with the mouse start from the wrong width
         }
+    }
+
+    /// <summary>Where the window's content ends on the right, one pixel spare.</summary>
+    static int RightEdge(IntPtr window)
+    {
+        Rect inside;
+        var corner = new Point();
+        GetClientRect(window, out inside);
+        ClientToScreen(window, ref corner);
+        return corner.X + inside.Right + 1;
     }
 
     static IntPtr KeyData(int key)
@@ -392,7 +449,7 @@ static class SidebarWidth
 
     static void Answer(Stream output, bool ok, string note)
     {
-        byte[] text = Encoding.UTF8.GetBytes("{\"ok\":" + (ok ? "true" : "false") + ",\"note\":\"" + note + "\"}");
+        byte[] text = Encoding.UTF8.GetBytes("{\"ok\":" + (ok ? "true" : "false") + ",\"note\":\"" + note + "\",\"slid\":" + (slid ? "true" : "false") + ",\"keeps\":" + (keeps ? "true" : "false") + ",\"seen\":" + seen + "}");
         output.Write(BitConverter.GetBytes(text.Length), 0, 4);
         output.Write(text, 0, text.Length);
         output.Flush();

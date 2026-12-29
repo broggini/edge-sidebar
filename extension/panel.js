@@ -3,24 +3,39 @@ import { loadApps, saveApps, syncRules, siteOf, originsOf, learnIcon } from "./l
 const $ = (id) => document.getElementById(id);
 const strip = new SidebarStrip(document, $("strip"), { cache: localStorage }); // first, so the icons never go missing
 
+// With its animations turned off, Edge doesn't slide the panel in. The panel can't
+// see that, so the helper program notices it and the answer is kept for next time.
+const slides = localStorage.getItem("slides") !== "no";
+/** Milliseconds since the panel became visible. */
+function shownSince() {
+  const shown = performance.getEntriesByType("visibility-state").findLast(({ name }) => name === "visible");
+  return shown ? performance.now() - shown.startTime : 0;
+}
+
 // Edge slides the panel in from the right, so icons at its far end would stay
 // outside the window until the slide is over. Moving them along keeps them at
 // the window's edge. The steps are Edge 159's own motion: [ms, share of the
-// panel that is visible], 30 ms late so the icons are never cut off.
-const SLIDE = [[0, 0], [80, 0.18], [105, 0.37], [130, 0.7], [155, 0.84], [180, 0.88], [205, 0.94], [230, 0.96], [280, 0.99], [330, 1]];
+// panel that is visible], 30 ms late so the icons are never cut off. Edge is
+// moving to a new panel, which moves differently.
+const OLD_SLIDE = [[0, 0], [80, 0.18], [105, 0.37], [130, 0.7], [155, 0.84], [180, 0.88], [205, 0.94], [230, 0.96], [280, 0.99], [330, 1]];
+const NEW_SLIDE = [[0, 0], [45, 0.01], [80, 0.05], [110, 0.12], [145, 0.22], [178, 0.35], [195, 0.44], [213, 0.54], [229, 0.65], [245, 0.77], [262, 0.89], [278, 0.97], [295, 1]];
+/** Edge's old panel always opens at its standard width. */
+const isOldPanel = () => Math.abs(innerWidth - 382) < 2;
 function followSlide() {
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return; // then Edge doesn't slide either
-  const [duration] = SLIDE.at(-1);
+  if (!slides || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const slide = isOldPanel() ? OLD_SLIDE : NEW_SLIDE;
+  const [duration] = slide.at(-1);
   const end = innerWidth - $("strip").offsetWidth;
-  const steps = SLIDE.map(([time, share]) => ({
+  const steps = slide.map(([time, share]) => ({
     offset: time / duration,
     transform: `translateX(${Math.max(0, share * innerWidth - $("strip").offsetWidth) - end}px)`,
   }));
-  const began = performance.getEntriesByType("visibility-state").findLast(({ name }) => name === "visible");
-  $("strip").animate(steps, duration).currentTime = performance.now() - (began?.startTime ?? performance.now());
+  $("strip").animate(steps, duration).currentTime = shownSince();
 }
 if (document.visibilityState === "visible") followSlide();
 else document.addEventListener("visibilitychange", followSlide, { once: true });
+
+const widthRestored = restoreWidth(); // early, because every moment of waiting is visible
 
 /** Resolves once the icons are on screen; frames are only drawn while the panel is visible. */
 const painted = new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
@@ -38,16 +53,26 @@ painted.then(() => chrome.storage.session.set({ [`shown-${windowId}`]: true }));
 
 // ---------- width ----------
 
-// Edge opens the panel at its standard width every time. The helper program can
+// Edge's old panel opens at its standard width every time. The helper program can
 // move Edge's resize handle, so it brings back the width the user last dragged
-// the panel to. Without the helper, everything else still works.
+// the panel to. The new panel keeps its width, so there it is only needed once.
+// Without the helper, everything else still works.
 async function restoreWidth() {
-  const { width } = await chrome.storage.local.get("width");
+  const [{ width }, { looked }] = await Promise.all([chrome.storage.local.get("width"), chrome.storage.session.get("looked")]);
   if (!innerWidth) await new Promise((done) => addEventListener("resize", done, { once: true })); // not laid out yet
-  if (!width || Math.abs(width - innerWidth) < 2) return;
+  if (isOldPanel()) localStorage.removeItem("kept");
+  const fits = !width || Math.abs(width - innerWidth) < 2 || !!localStorage.getItem("kept");
+  if (fits && looked) return; // once per start of Edge, find out whether it slides
   const pixels = (size) => Math.round(size * devicePixelRatio);
-  const size = { width: pixels(innerWidth), height: pixels(innerHeight), target: pixels(width) };
+  const size = { width: pixels(innerWidth), height: pixels(innerHeight), target: pixels(width || innerWidth), still: slides ? 0 : 1, look: fits ? 1 : 0 };
   const answer = await chrome.runtime.sendMessage({ type: "width", size }).catch(() => null);
+  // If the helper saw the panel late, it may have missed a slide that was already over.
+  const seen = answer?.seen ? answer.seen - (Date.now() - shownSince()) : Infinity;
+  if (answer?.slid || seen < 180) {
+    localStorage.setItem("slides", answer.slid ? "yes" : "no");
+    chrome.storage.session.set({ looked: true });
+  }
+  if (answer?.keeps) localStorage.setItem("kept", "yes");
   if (!answer?.ok) console.info("Width not restored:", answer?.note ?? "helper not available");
 }
 
@@ -68,7 +93,7 @@ async function rememberWidth() {
     }, 300);
   });
 }
-restoreWidth().then(() => setTimeout(rememberWidth, 300)); // the helper's last steps may still arrive
+widthRestored.then(() => setTimeout(rememberWidth, 300)); // the helper's last steps may still arrive
 
 let apps = [];
 let activeId = null;

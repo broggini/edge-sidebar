@@ -23,7 +23,7 @@ After changing files, click **Reload** on the extension.
 
 ## Install the width helper (optional)
 
-Edge always opens the sidebar at its standard width, and an extension can't change that.
+Edge 159 always opens the sidebar at its standard width, and an extension can't change that.
 The helper moves Edge's own resize handle instead. More in `helper/README.txt`.
 
 1. Build it in the `helper` folder, with the compiler that comes with Windows:
@@ -36,8 +36,22 @@ The helper moves Edge's own resize handle instead. More in `helper/README.txt`.
    The ID depends on where the `extension` folder is, so it differs on every PC.
 3. Run `setup.ps1`, then reload the extension. `setup.ps1 -Remove` undoes it.
 
+## Open the sidebar without the slide-in (optional)
+
+Edge slides the sidebar in, and an extension can't turn that off. An option for Edge can:
+
+1. Turn off **Startup boost** in `edge://settings/system`. Otherwise Edge is already running
+   in the background and ignores the option.
+2. Add `--animation-duration-scale=0` to the *Target* of the shortcut you start Edge with.
+3. Close all Edge windows and start Edge with that shortcut.
+
+This turns off Edge's other interface animations too. With the width helper installed, the
+extension notices that nothing slides and keeps its icons in place.
+
 ## Known limits
 
 - Edge's own pages, such as the new tab page and settings, don't show the icons.
 - The sidebar slides in at the standard width and jumps to your width right after.
+- At the end of 2026, Edge began to switch to a new sidebar panel that keeps its width by
+  itself. Both work. On the change, the helper sets your width once, to within 25 pixels.
 - Tested with Edge 159 on Windows 11. A later Edge version may change the resize handle.

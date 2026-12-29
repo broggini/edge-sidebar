@@ -20,9 +20,21 @@ What you notice
   sidebar, it widens step by step instead, in about 1 to 2 seconds. Clicking
   or typing in Edge during that moment stops it where it is.
 
+  If Edge is started with --animation-duration-scale=0, nothing slides: the
+  sidebar appears in its place and jumps to your width about 0.1 seconds later.
+  The program notices this and tells the extension, so the icons stay in place
+  too. The option only counts for the first Edge that starts,
+  so "Startup boost" (edge://settings/system) has to be off.
+
   The jump works because the program leaves a keyboard resize of the sidebar
   unfinished (an arrow key pressed, never released). Edge keeps that while the
   sidebar is closed, and one more key press makes it continue at your width.
+
+Edge's new sidebar
+  At the end of 2026, Edge began to replace its sidebar panel with the one from
+  Chromium. That one keeps the width by itself. The program then only has to set
+  it once. It can only do that in steps of 50 pixels there, so the width may be
+  up to 25 pixels off; drag the sidebar once, and Edge keeps exactly that width.
 
 Files
   SidebarWidth.exe   the program
